@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Content & server checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 25   # needs node:sqlite and module.stripTypeScriptTypes
+          cache: npm
+
+      - run: npm ci
+
+      - name: Syntax-check all sources
+        run: for f in $(git ls-files '*.js'); do node --check "$f"; done
+
+      - name: Verify question bank (reference solutions pass, starters fail)
+        run: npm run check
+
+      - name: Smoke-test the API
+        env:
+          PORT: 4747
+          DB_PATH: ${{ runner.temp }}/ci.db
+        run: |
+          node server/index.js &
+          for i in $(seq 1 20); do curl -sf localhost:4747/api/meta > /dev/null && break; sleep 0.5; done
+          curl -sf localhost:4747/api/meta | node -e 'const m=JSON.parse(require("fs").readFileSync(0)); if (m.total < 50) process.exit(1); console.log(m.total, "questions")'
+          curl -sf -X POST localhost:4747/api/sessions -H 'content-type: application/json' -d '{"mode":"gauntlet"}' \
+            | node -e 'const s=JSON.parse(require("fs").readFileSync(0)); if (s.questions.length !== 60) process.exit(1); console.log("gauntlet ok")'
+          curl -sf -X POST localhost:4747/api/questions/js-event-loop-order/attempts -H 'content-type: application/json' \
+            -d '{"answer":{"text":"A E C D B"}}' | node -e 'const r=JSON.parse(require("fs").readFileSync(0)); if (r.score !== 1) process.exit(1); console.log("grading ok")'
