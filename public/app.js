@@ -195,7 +195,7 @@ async function renderHome() {
               </button>
               <div class="cells">${qs.filter((q) => q.topic === t.key).map((q, col) => {
                 const st = cellState(q);
-                return `<a class="cell s-${st}" style="--d:${(row + col) * 18}ms" href="#/q/${q.id}" title="${esc(q.title)} · ${CELL_STATES[st]}${q.lastScore != null ? ` · last ${pct(q.lastScore)}` : ''}"><span class="sr">${esc(q.title)}</span></a>`;
+                return `<a class="cell s-${st}" style="--d:${Math.min((row + col) * 9, 500)}ms" href="#/q/${q.id}" title="${esc(q.title)} · ${CELL_STATES[st]}${q.lastScore != null ? ` · last ${pct(q.lastScore)}` : ''}"><span class="sr">${esc(q.title)}</span></a>`;
               }).join('')}</div>
             </div>`).join('')}
         </div>
