@@ -29,6 +29,8 @@ function toast(msg) {
 const KW = 'const|let|var|function|return|if|else|for|while|of|in|new|class|async|await|import|export|from|default|type|interface|extends|implements|try|catch|finally|throw|switch|case|break|continue|typeof|instanceof|as|satisfies|keyof|null|undefined|true|false|this|void|readonly|never|unknown|any|string|number|boolean';
 const SQLKW = 'SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ON|GROUP|BY|ORDER|LIMIT|AS|AND|OR|NOT|NULL|IS|DESC|ASC|OVER|PARTITION|WITH|INSERT|UPDATE|SET|DELETE|INTO|VALUES|HAVING|EXISTS|SUM|COUNT|AVG|MAX|MIN|ROW_NUMBER|DISTINCT|IN|FOR';
 function highlight(code, lang = 'js') {
+  // Shell, C, HTML and plain text get no token colours rather than wrong ones.
+  if (!['js', 'ts', 'jsx', 'tsx', 'sql'].includes(lang)) return esc(code);
   const sql = lang === 'sql';
   const re = new RegExp(
     String.raw`(\/\/[^\n]*|\/\*[\s\S]*?\*\/${sql ? String.raw`|--[^\n]*` : ''})` +
