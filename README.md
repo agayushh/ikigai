@@ -2,7 +2,7 @@
 
 A local practice platform to rebuild and keep fundamentals you lose when AI writes most of your code.
 Phase 1 covers TypeScript, JavaScript, React hooks, Next.js, Node, Express, WebSockets/SSE, RPC (gRPC, tRPC, JSON-RPC),
-HTML, the Claude API, databases/SQL, networking and operating systems: **72 questions**.
+HTML, the Claude API, databases/SQL, networking and operating systems: **584 questions**, about 45 per topic.
 
 ```bash
 npm install
@@ -42,7 +42,8 @@ server/db.js             SQLite (node:sqlite) schema + SM-2 scheduler
 server/grader.js         grading per question type
 server/sandbox*.js       worker-thread code/SQL runner with timeouts
 server/claude.js         Claude reviewer
-server/content/*.js      the question bank (add your own here)
+server/content/*.js      core questions
+server/content/bank/     ~40 more questions per topic, one file each
 public/                  vanilla JS single-page app
 data/ikigai.db           your progress (git-ignored)
 ```
@@ -51,5 +52,8 @@ The sandbox uses `node:vm` in a worker thread. That's fine for your own code on 
 boundary, so don't expose this server publicly (it binds to 127.0.0.1).
 
 ## Adding questions
-Append objects to any file in `server/content/`. See existing entries for each `type`; for `code`, include `starter`,
-`tests` (`{ label, expr, expected }`) and `solution`, then run `npm run check`.
+Add objects to `server/content/bank/<topic>.js`. [server/content/README.md](server/content/README.md) describes the
+fields for each `type` and the rules that keep questions honest. Then run `npm run check` (or
+`npm run check -- --topic react` while iterating). It fails on missing fields, duplicate titles, a correct option
+that gives itself away by length, code whose reference fails or whose starter already passes, and SQL that returns
+no rows.
