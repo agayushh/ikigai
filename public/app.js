@@ -129,59 +129,109 @@ async function startSession(mode, topic, size) {
   } catch (e) { toast(e.message); }
 }
 
+const CELL_STATES = {
+  unseen: 'Not tried',
+  learning: 'Learning',
+  weak: 'Weak',
+  due: 'Due now',
+  mastered: 'Mastered',
+};
+function cellState(q) {
+  if (q.lastScore == null) return 'unseen';
+  if (q.isDue) return 'due';
+  if (q.lastScore < 0.8) return 'weak';
+  if ((q.intervalDays ?? 0) >= 7) return 'mastered';
+  return 'learning';
+}
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 async function renderHome() {
-  const s = await api('/stats');
+  const [s, qs] = await Promise.all([api('/stats'), api('/questions')]);
+  const fresh = s.attempts === 0;
   const maxDay = Math.max(1, ...s.days.map((d) => d.n));
-  const last14 = [];
+  const days = [];
   for (let i = 13; i >= 0; i--) {
     const d = new Date(); d.setDate(d.getDate() - i);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    last14.push({ key, label: d.toLocaleDateString(undefined, { weekday: 'narrow' }), n: s.days.find((x) => x.d === key)?.n ?? 0 });
+    const n = s.days.find((x) => x.d === dayKey(d))?.n ?? 0;
+    days.push({ n, label: d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' }), today: i === 0 });
   }
-  const fresh = s.attempts === 0;
+  const counts = Object.fromEntries(Object.keys(CELL_STATES).map((k) => [k, 0]));
+  qs.forEach((q) => counts[cellState(q)]++);
+
+  const headline = fresh ? 'Rebuild the foundations.'
+    : s.dueNow ? `${s.dueNow} card${s.dueNow > 1 ? 's' : ''} due today.`
+    : 'All caught up for today.';
+  const lede = fresh
+    ? `${s.total} rounds across your stack. Predict output, write code that runs against tests, query a live database, review real diffs and explain the why. Misses come back until they stick.`
+    : s.dueNow ? 'Reviews first, while they are on the edge of forgetting. That is when recall builds the most strength.'
+    : 'Nothing is due. A short drill of new material keeps the streak and the map moving.';
 
   $app.innerHTML = `
-    <h1>${fresh ? 'Rebuild the foundations.' : s.dueNow ? `${s.dueNow} card${s.dueNow > 1 ? 's' : ''} ready for review.` : 'Nothing due. Keep the streak going.'}</h1>
-    <p class="muted">${fresh
-      ? `${s.total} rounds across your stack: predict output, write real code that runs against tests, write SQL against a live DB, review diffs, and explain the <em>why</em>. Anything you miss comes back on a spaced-repetition schedule until it sticks.`
-      : 'Questions you miss come back tomorrow; ones you nail come back in 3, 7, 18… days. Short daily drills beat long binges.'}</p>
-
-    <div class="stats">
-      <div class="stat"><div class="v">${s.streak}<span class="faint small"> day${s.streak === 1 ? '' : 's'}</span></div><div class="l">Streak</div></div>
-      <div class="stat"><div class="v">${s.dueNow}</div><div class="l">Due for review</div></div>
-      <div class="stat"><div class="v">${s.seen}<span class="faint small"> / ${s.total}</span></div><div class="l">Questions seen</div></div>
-      <div class="stat"><div class="v">${s.accuracy ?? '–'}${s.accuracy == null ? '' : '<span class="faint small">%</span>'}</div><div class="l">Average score</div></div>
-      <div class="stat"><div class="v">${s.mastered}</div><div class="l">Mastered (≥7-day interval)</div></div>
-    </div>
-
-    <h2>Train</h2>
-    <div class="modes">
-      <button class="mode primary" data-mode="daily"><div class="t">Daily drill</div><div class="d">12 rounds: due reviews first, then new material, mixed across topics.</div><div class="k">~15 min · Start →</div></button>
-      <button class="mode" data-mode="gauntlet"><div class="t">Phase 1 gauntlet</div><div class="d">60 rounds across the whole stack, interleaved. Your baseline exam.</div><div class="k">~75 min · 60 rounds</div></button>
-      <button class="mode" data-mode="weak" ${fresh ? 'disabled style="opacity:.5"' : ''}><div class="t">Weak spots</div><div class="d">Only questions you scored under 80% on.</div><div class="k">10 rounds</div></button>
-    </div>
-
-    <h2>Focus a topic</h2>
-    <div class="topics">
-      ${s.topics.map((t) => `
-        <button class="topic" data-topic="${t.key}">
-          <div class="name"><span>${esc(t.label)}</span>${t.due ? `<span class="pill due">${t.due} due</span>` : ''}</div>
-          <div class="meta">${t.seen}/${t.total} seen · ${t.mastery}% mastery</div>
-          <div class="bar"><span style="width:${t.mastery}%"></span></div>
-        </button>`).join('')}
-    </div>
-
-    <div class="two-col" style="margin-top:28px">
-      <div class="panel">
-        <h3>Last 14 days</h3>
-        <div class="activity">${last14.map((d) => `<div class="col" title="${d.key}: ${d.n} answers"><div class="b ${d.n ? '' : 'empty'}" style="height:${d.n ? Math.max(6, (d.n / maxDay) * 70) : 2}px"></div><div class="x">${d.label}</div></div>`).join('')}</div>
+    <section class="hero">
+      <div class="hero-text">
+        <h1>${esc(headline)}</h1>
+        <p class="lede">${esc(lede)}</p>
       </div>
-      <div class="panel">
-        <h3>Weakest right now</h3>
-        ${s.weakest.length ? `<ul class="list">${s.weakest.map((w) => `<li><span class="pill bad">${pct(w.score)}</span><a href="#/q/${w.id}">${esc(w.title)}</a><span class="spacer"></span><span class="faint small">${esc(META.topics[w.topic].label)}</span></li>`).join('')}</ul>`
-          : '<p class="muted small">Nothing yet. Questions you miss will show up here.</p>'}
+      <dl class="figures">
+        <div><dt>Streak</dt><dd>${s.streak}<small>${s.streak === 1 ? 'day' : 'days'}</small></dd></div>
+        <div class="${s.dueNow ? 'hot' : ''}"><dt>Due</dt><dd>${s.dueNow}</dd></div>
+        <div><dt>Seen</dt><dd>${s.seen}<small>of ${s.total}</small></dd></div>
+        <div><dt>Avg score</dt><dd>${s.accuracy ?? '–'}${s.accuracy == null ? '' : '<small>%</small>'}</dd></div>
+      </dl>
+    </section>
+
+    <section class="board">
+      <div class="map-panel">
+        <div class="map-head">
+          <h2>Mastery map</h2>
+          <ul class="legend">${Object.entries(CELL_STATES).map(([k, label]) => `<li><i class="cell s-${k}"></i>${label} <b>${counts[k]}</b></li>`).join('')}</ul>
+        </div>
+        <div class="map">
+          ${s.topics.map((t, row) => `
+            <div class="mrow">
+              <button class="mlabel" data-topic="${t.key}" title="Practice ${esc(t.label)}">
+                <span class="mname">${esc(t.label)}</span>
+                <span class="mpct">${t.mastery}%</span>
+              </button>
+              <div class="cells">${qs.filter((q) => q.topic === t.key).map((q, col) => {
+                const st = cellState(q);
+                return `<a class="cell s-${st}" style="--d:${(row + col) * 18}ms" href="#/q/${q.id}" title="${esc(q.title)} · ${CELL_STATES[st]}${q.lastScore != null ? ` · last ${pct(q.lastScore)}` : ''}"><span class="sr">${esc(q.title)}</span></a>`;
+              }).join('')}</div>
+            </div>`).join('')}
+        </div>
+        <p class="map-foot">Each square is one question. Click a square to practice it, or a topic name to drill that topic.</p>
       </div>
-    </div>`;
+
+      <aside class="train">
+        <button class="go primary" data-mode="daily">
+          <span class="go-name">Daily drill</span>
+          <span class="go-desc">${s.dueNow ? `${Math.min(s.dueNow, 12)} reviews, then new material` : 'New material and weak spots, mixed'}</span>
+          <span class="go-meta">12 rounds, about 15 min</span>
+        </button>
+        <button class="go" data-mode="gauntlet">
+          <span class="go-name">Phase 1 gauntlet</span>
+          <span class="go-desc">The whole stack, interleaved. Your baseline exam.</span>
+          <span class="go-meta">60 rounds, about 75 min</span>
+        </button>
+        <button class="go" data-mode="weak" ${counts.weak + counts.due ? '' : 'disabled'}>
+          <span class="go-name">Weak spots</span>
+          <span class="go-desc">${counts.weak + counts.due ? 'Only what you scored under 80% on.' : 'Unlocks once you miss something.'}</span>
+          <span class="go-meta">10 rounds</span>
+        </button>
+        <div class="days">
+          <h3>Last 14 days</h3>
+          <div class="day-cells">${days.map((d) => `<i class="day ${d.today ? 'today' : ''}" style="--a:${d.n ? 0.25 + 0.75 * (d.n / maxDay) : 0}" title="${esc(d.label)}: ${d.n} answer${d.n === 1 ? '' : 's'}"></i>`).join('')}</div>
+        </div>
+      </aside>
+    </section>
+
+    ${s.weakest.length ? `
+    <section class="weakest">
+      <h2>Weakest right now</h2>
+      <ol class="wlist">${s.weakest.map((w) => `
+        <li><a href="#/q/${w.id}"><span class="wscore">${pct(w.score)}</span><span class="wtitle">${esc(w.title)}</span><span class="wtopic">${esc(META.topics[w.topic].label)}</span></a></li>`).join('')}
+      </ol>
+    </section>` : ''}`;
 
   $app.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => startSession(b.dataset.mode)));
   $app.querySelectorAll('[data-topic]').forEach((b) => b.addEventListener('click', () => startSession('topic', b.dataset.topic)));
@@ -206,10 +256,13 @@ async function renderSession(id) {
     return `<span class="${cls}"></span>`;
   }).join('');
 
+  const modeName = s.mode === 'topic' ? META.topics[s.topic]?.label : { daily: 'Daily drill', gauntlet: 'Phase 1 gauntlet', weak: 'Weak spots' }[s.mode];
   $app.innerHTML = `
-    <div class="row"><span class="muted small">Round ${s.index + 1} of ${s.questions.length} · ${esc(s.mode === 'topic' ? META.topics[s.topic]?.label : { daily: 'Daily drill', gauntlet: 'Phase 1 gauntlet', weak: 'Weak spots' }[s.mode])}</span>
-      <span class="spacer"></span><button class="btn ghost small" id="quit">End session</button></div>
-    <div class="progress">${progress}</div>
+    <div class="sessbar">
+      <div class="sess-meta"><strong>${esc(modeName)}</strong><span>Round ${s.index + 1} of ${s.questions.length}</span></div>
+      <div class="progress" aria-hidden="true">${progress}</div>
+      <button class="btn ghost" id="quit">End session</button>
+    </div>
     <div id="qslot"></div>`;
   $app.querySelector('#quit').addEventListener('click', async () => {
     await api(`/sessions/${id}/finish`, { method: 'POST' });
@@ -226,23 +279,23 @@ async function renderSession(id) {
 
 async function renderSingle(id) {
   const q = await api(`/questions/${id}`);
-  $app.innerHTML = `<div class="row"><a href="#/library" class="muted small">← Library</a></div><div id="qslot" style="margin-top:12px"></div>`;
+  $app.innerHTML = `<div class="sessbar"><a href="#/library" class="back">← Library</a></div><div id="qslot"></div>`;
   mountQuestion($app.querySelector('#qslot'), q, { sessionId: null, nextLabel: 'Back to library', onNext() { location.hash = '#/library'; } });
 }
 
 /** Render a question, its answer UI, and (after submission) the result. */
 function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLabel }) {
   const started = performance.now();
-  const diff = '●'.repeat(q.difficulty) + '○'.repeat(3 - q.difficulty);
+  const diff = ['', 'Warm-up', 'Working', 'Deep'][q.difficulty];
   let answered = false;
   let lastAnswerText = '';
 
   slot.innerHTML = `
     <article class="qcard">
       <div class="qhead">
-        <span class="pill">${esc(q.topicLabel)}</span>
-        <span class="pill">${esc(q.typeLabel)}</span>
-        <span class="dots" title="difficulty">${diff}</span>
+        <span class="tag">${esc(q.topicLabel)}</span>
+        <span class="tag type">${esc(q.typeLabel)}</span>
+        <span class="tag lvl lvl-${q.difficulty}">${diff}</span>
       </div>
       <h1>${esc(q.title)}</h1>
       <div class="prompt">${md(q.prompt)}</div>
@@ -278,7 +331,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     const order = q.choiceOrder ?? q.choices.map((_, i) => i);
     $answer.innerHTML = `<div class="choices">${order.map((i, pos) =>
       `<button class="choice" data-i="${i}"><span class="key">${pos + 1}</span><span>${md(q.choices[i]).replace(/^<p>|<\/p>$/g, '')}</span></button>`).join('')}</div>
-      <div class="actions"><button class="btn primary" id="go" disabled>Submit</button><span class="faint small"><kbd>1</kbd>–<kbd>${q.choices.length}</kbd> select · <kbd>Enter</kbd> submit</span></div>`;
+      <div class="actions"><button class="btn primary" id="go" disabled>Submit</button><span class="hint"><kbd>1</kbd>–<kbd>${q.choices.length}</kbd> to pick, <kbd>Enter</kbd> to submit</span></div>`;
     const select = (i) => {
       if (answered) return;
       selected = i;
@@ -301,7 +354,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     $answer.innerHTML = `
       <label class="muted small" for="out">Your answer</label>
       <input class="text" id="out" autocomplete="off" spellcheck="false" style="font-family:var(--mono);margin-top:6px" placeholder="e.g. A B C" />
-      <div class="actions"><button class="btn primary" id="go">Submit</button><span class="faint small">Spacing & punctuation are ignored when checking.</span></div>`;
+      <div class="actions"><button class="btn primary" id="go">Submit</button><span class="hint">Spacing and punctuation are ignored.</span></div>`;
     const input = $answer.querySelector('#out');
     const go = () => input.value.trim() && submit({ text: input.value }, input.value);
     $answer.querySelector('#go').addEventListener('click', go);
@@ -311,11 +364,11 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
 
   if (q.type === 'code' || q.type === 'sql') {
     $answer.innerHTML = `
-      <div class="row" style="margin-top:14px"><span class="muted small">${q.type === 'sql' ? 'SQLite' : q.lang === 'ts' ? 'TypeScript' : 'JavaScript'} · runs in a sandbox</span><span class="spacer"></span>
-      ${q.testLabels ? `<span class="faint small">${q.testLabels.length} tests</span>` : ''}</div>
+      <div class="row" style="margin-top:14px"><span class="edlang">${q.type === 'sql' ? 'SQLite' : q.lang === 'ts' ? 'TypeScript' : 'JavaScript'}</span><span class="spacer"></span>
+      ${q.testLabels ? `<span class="hint">${q.testLabels.length} hidden tests</span>` : ''}</div>
       <textarea class="editor" id="ed" spellcheck="false" style="margin-top:6px">${esc(q.starter ?? '')}</textarea>
       ${q.testLabels ? `<details style="margin-top:8px"><summary class="small">What the tests check</summary><ul class="small muted">${q.testLabels.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>` : ''}
-      <div class="actions"><button class="btn primary" id="go">Run tests & submit</button><span class="faint small"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · first run counts, then practice freely</span></div>`;
+      <div class="actions"><button class="btn primary" id="go">Run tests & submit</button><span class="hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd>. The first run counts; after that, practice freely.</span></div>`;
     const ta = $answer.querySelector('#ed');
     const go = () => submit({ code: ta.value }, ta.value);
     editorize(ta, go);
@@ -328,7 +381,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     $answer.innerHTML = `
       <label class="muted small" for="ex">Explain it in your own words, as if teaching a teammate. No peeking.</label>
       <textarea class="text" id="ex" style="margin-top:6px" placeholder="Write your explanation…"></textarea>
-      <div class="actions"><button class="btn primary" id="go">Check against rubric</button><span class="faint small">Then tick what you actually covered.</span></div>
+      <div class="actions"><button class="btn primary" id="go">Check against rubric</button><span class="hint">Then tick what you actually covered.</span></div>
       <div id="rubric"></div>`;
     const ta = $answer.querySelector('#ex');
     ta.focus();
@@ -372,28 +425,29 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
         <li><div class="lbl"><span class="${t.pass ? 'ok' : 'no'}">${t.pass ? '✓' : '✗'}</span><span>${esc(t.label)}</span></div>
         ${t.pass ? '' : `<div class="io">expected: ${esc(t.expected)}\nactual:   ${esc(t.actual)}</div>`}</li>`).join('')}</ul></section>`;
     }
-    if (r.details.table) details += `<section><h3>Your result</h3>${table(r.details.table)}${r.details.expectedTable ? `<h3 style="margin-top:12px">Expected</h3>${table(r.details.expectedTable)}` : ''}</section>`;
-    if (r.details.logs?.length) details += `<section><h3>console output</h3><pre class="code"><code>${esc(r.details.logs.join('\n'))}</code></pre></section>`;
+    if (r.details.table) details += `<section class="tables"><div><h3>Your result</h3>${table(r.details.table)}</div>${r.details.expectedTable ? `<div><h3>Expected</h3>${table(r.details.expectedTable)}</div>` : ''}</section>`;
+    if (r.details.logs?.length) details += `<section><h3>Console output</h3><pre class="code"><code>${esc(r.details.logs.join('\n'))}</code></pre></section>`;
 
     const rv = r.reveal;
     const canAskClaude = ['code', 'sql', 'explain', 'output'].includes(q.type);
 
     $result.innerHTML = `
       <div class="result ${cls}">
-        <div class="verdict"><span class="${cls === 'good' ? 'ok' : cls === 'bad' ? 'no' : ''}">${icon}</span> ${verdict}
-          <span class="pill">${pct(r.score)}</span>
-          <span class="spacer"></span><span class="faint small">next review in ${r.nextReviewDays} day${r.nextReviewDays === 1 ? '' : 's'}</span></div>
+        <header class="verdict"><span class="vicon" aria-hidden="true">${icon}</span>
+          <div class="vtext"><strong>${verdict}</strong><span>Scored ${pct(r.score)}. Back for review in ${r.nextReviewDays} day${r.nextReviewDays === 1 ? '' : 's'}.</span></div></header>
+        <div class="result-body">
         ${details}
         <section><h3>Why</h3>${md(rv.explanation)}</section>
         ${rv.modelAnswer ? `<section><h3>Model answer</h3>${md(rv.modelAnswer)}</section>` : ''}
         ${rv.solution ? `<section><details ${r.correct ? '' : 'open'}><summary>Reference solution</summary><pre class="code"><code>${highlight(rv.solution, q.type === 'sql' ? 'sql' : q.lang)}</code></pre></details></section>` : ''}
-        <section class="better"><h3>Better way / what pros do</h3>${md(rv.better)}</section>
-        ${canAskClaude ? `<section><div class="row"><button class="btn" id="ask">✦ Ask Claude to review my answer</button><span class="faint small">Specific feedback on your code/explanation + a better approach.</span></div><div id="claude" style="margin-top:10px"></div></section>` : ''}
+        <section class="better"><h3>The better way</h3>${md(rv.better)}</section>
+        ${canAskClaude ? `<section><div class="row"><button class="btn" id="ask">Ask Claude to review my answer</button><span class="hint">Specific gaps in your answer and a better approach.</span></div><div id="claude" style="margin-top:10px"></div></section>` : ''}
         ${(q.type === 'code' || q.type === 'sql') ? `<section><details><summary>Keep practicing this one (not recorded)</summary>
           <textarea class="editor" id="ed2" spellcheck="false" style="margin-top:8px">${esc(answer.code)}</textarea>
           <div class="actions"><button class="btn" id="rerun">Run tests</button></div><div id="rerun-out"></div></details></section>` : ''}
         <section><h3>Note to future me</h3><textarea class="text" id="note" style="min-height:60px" placeholder="What tripped you up? This shows next time you see this question."></textarea></section>
-        <div class="actions"><button class="btn primary" id="next">${esc(nextLabel)} →</button><span class="faint small"><kbd>Enter</kbd></span></div>
+        <div class="actions"><button class="btn primary" id="next">${esc(nextLabel)} →</button><span class="hint"><kbd>Enter</kbd></span></div>
+        </div>
       </div>`;
 
     // note (prefilled)
@@ -447,8 +501,8 @@ const chain = (a, b) => () => { a(); b(); };
 
 function table({ columns, rows }) {
   if (!columns.length) return '<p class="muted small">(no rows)</p>';
-  return `<table class="grid"><thead><tr>${columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map((r) => `<tr>${r.map((v) => `<td>${esc(v ?? 'NULL')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  return `<div class="scroll"><table class="grid"><thead><tr>${columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((v) => `<td>${esc(v ?? 'NULL')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 // ───────────────────────── summary ─────────────────────────
@@ -460,55 +514,72 @@ async function renderSummary(id) {
   const byTopic = {};
   for (const it of s.items) (byTopic[it.topic] ??= []).push(it.score);
   const topicRows = Object.entries(byTopic).map(([t, xs]) => ({ t, avg: xs.reduce((a, b) => a + b, 0) / xs.length, n: xs.length })).sort((a, b) => a.avg - b.avg);
-  const secs = s.items.reduce((a, b) => a + (b.timeMs ?? 0), 0) / 1000;
+  const mins = Math.max(1, Math.round(s.items.reduce((a, b) => a + (b.timeMs ?? 0), 0) / 60000));
+  const right = s.items.filter((it) => it.score >= 0.999).length;
+  const verdict = !n ? 'No rounds answered.' : avg >= 0.85 ? 'Solid session.' : avg >= 0.6 ? 'Good work, a few gaps to close.' : 'Plenty to rebuild. That is the point.';
 
   $app.innerHTML = `
-    <p class="muted small">Session complete</p>
-    <div class="row" style="align-items:flex-end;gap:24px">
-      <div class="summary-score">${n ? pct(avg) : '–'}</div>
-      <div class="muted" style="padding-bottom:12px">${n} of ${s.question_ids.length} rounds answered · ${Math.round(secs / 60)} min</div>
-    </div>
-    <div class="two-col" style="margin-top:20px">
-      <div class="panel"><h3>Rounds</h3>
-        <ul class="list">${s.items.map((it) => `<li><span class="pill ${scoreClass(it.score)}">${pct(it.score)}</span><a href="#/q/${it.id}">${esc(it.title)}</a><span class="spacer"></span><span class="faint small">${esc(META.topics[it.topic]?.label ?? '')}</span></li>`).join('') || '<li class="muted">No answers</li>'}</ul>
+    <section class="summary-head">
+      <div>
+        <p class="kicker">Session complete</p>
+        <h1>${esc(verdict)}</h1>
+        <p class="lede">${n} of ${s.question_ids.length} rounds answered, ${right} fully right, in about ${mins} min. Everything you missed is scheduled for tomorrow.</p>
       </div>
-      <div class="panel"><h3>By topic (weakest first)</h3>
-        <ul class="list">${topicRows.map((r) => `<li><span style="width:150px">${esc(META.topics[r.t].label)}</span><div class="bar" style="flex:1;margin:0"><span style="width:${Math.round(r.avg * 100)}%;background:var(--${scoreClass(r.avg) === 'good' ? 'good' : scoreClass(r.avg) === 'mid' ? 'warn' : 'bad'})"></span></div><span class="small faint">${pct(r.avg)}</span></li>`).join('')}</ul>
-        ${topicRows[0] && topicRows[0].avg < 0.8 ? `<div class="actions"><button class="btn" id="focus">Drill ${esc(META.topics[topicRows[0].t].label)} →</button></div>` : ''}
+      <div class="big-score ${scoreClass(avg)}">${n ? Math.round(avg * 100) : '–'}<small>%</small></div>
+    </section>
+    <div class="round-strip">${s.items.map((it) => `<a class="cell r-${scoreClass(it.score)}" href="#/q/${it.id}" title="${esc(it.title)} · ${pct(it.score)}"></a>`).join('')}</div>
+    <section class="summary-body">
+      <div>
+        <h2>Rounds</h2>
+        <ol class="wlist">${s.items.map((it) => `<li><a href="#/q/${it.id}"><span class="wscore ${scoreClass(it.score)}">${pct(it.score)}</span><span class="wtitle">${esc(it.title)}</span><span class="wtopic">${esc(META.topics[it.topic]?.label ?? '')}</span></a></li>`).join('') || '<li class="muted">No answers</li>'}</ol>
       </div>
-    </div>
-    <div class="actions" style="margin-top:22px"><a class="btn primary" href="#/">Back to training</a></div>`;
+      <div>
+        <h2>By topic, weakest first</h2>
+        <ul class="tbars">${topicRows.map((r) => `<li><span class="tname">${esc(META.topics[r.t].label)}</span><span class="track"><span class="fill ${scoreClass(r.avg)}" style="width:${Math.max(2, Math.round(r.avg * 100))}%"></span></span><span class="tval">${pct(r.avg)}</span></li>`).join('')}</ul>
+        <div class="actions">
+          ${topicRows[0] && topicRows[0].avg < 0.8 ? `<button class="btn primary" id="focus">Drill ${esc(META.topics[topicRows[0].t].label)}</button>` : ''}
+          <a class="btn" href="#/">Back to training</a>
+        </div>
+      </div>
+    </section>`;
   $app.querySelector('#focus')?.addEventListener('click', () => startSession('topic', topicRows[0].t));
 }
 
 // ───────────────────────── library ─────────────────────────
 async function renderLibrary() {
   const all = await api('/questions');
-  let topic = new URLSearchParams(location.hash.split('?')[1]).get('topic') ?? 'all';
+  let topic = 'all';
   let type = 'all';
 
   const draw = () => {
     const rows = all.filter((q) => (topic === 'all' || q.topic === topic) && (type === 'all' || q.type === type));
     $app.innerHTML = `
-      <h1>Library</h1>
-      <p class="muted">All ${all.length} questions. Open any one to practice it on its own; it still updates your review schedule.</p>
-      <div class="filters">${['all', ...Object.keys(META.topics)].map((t) => `<button data-topic="${t}" class="${t === topic ? 'on' : ''}">${t === 'all' ? 'All topics' : esc(META.topics[t].label)}</button>`).join('')}</div>
-      <div class="filters">${['all', ...Object.keys(META.types)].map((t) => `<button data-type="${t}" class="${t === type ? 'on' : ''}">${t === 'all' ? 'All types' : esc(META.types[t])}</button>`).join('')}</div>
-      <table class="lib"><thead><tr><th>Question</th><th>Topic</th><th>Type</th><th>Last</th><th>Next review</th></tr></thead>
-      <tbody>${rows.map((q) => `<tr>
-        <td><a href="#/q/${q.id}">${esc(q.title)}</a> <span class="dots">${'●'.repeat(q.difficulty)}</span></td>
-        <td class="muted small">${esc(META.topics[q.topic].label)}</td>
-        <td class="muted small">${esc(META.types[q.type])}</td>
-        <td>${q.lastScore == null ? '<span class="faint small">new</span>' : `<span class="pill ${scoreClass(q.lastScore)}">${pct(q.lastScore)}</span>`}</td>
-        <td class="small">${q.isDue ? '<span class="pill due">due now</span>' : q.dueAt ? `<span class="faint">${new Date(q.dueAt.replace(' ', 'T') + 'Z').toLocaleDateString()}</span>` : ''}</td>
-      </tr>`).join('')}</tbody></table>
-      <div class="actions" style="margin-top:30px"><button class="btn ghost small" id="reset">Reset all progress…</button></div>`;
+      <section class="lib-head">
+        <div><h1>Library</h1><p class="lede">All ${all.length} questions. Practicing one here still updates its review schedule.</p></div>
+      </section>
+      <div class="filters" role="group" aria-label="Topic">${['all', ...Object.keys(META.topics)].map((t) => `<button data-topic="${t}" class="${t === topic ? 'on' : ''}">${t === 'all' ? 'All topics' : esc(META.topics[t].label)}</button>`).join('')}</div>
+      <div class="filters" role="group" aria-label="Type">${['all', ...Object.keys(META.types)].map((t) => `<button data-type="${t}" class="${t === type ? 'on' : ''}">${t === 'all' ? 'All types' : esc(META.types[t])}</button>`).join('')}</div>
+      <p class="count">${rows.length} question${rows.length === 1 ? '' : 's'}</p>
+      <div class="scroll"><table class="lib stack"><thead><tr><th></th><th>Question</th><th>Topic</th><th>Type</th><th>Last</th><th>Next review</th></tr></thead>
+      <tbody>${rows.map((q) => {
+        const st = cellState(q);
+        return `<tr>
+        <td data-l="State"><i class="cell s-${st}" title="${CELL_STATES[st]}"></i></td>
+        <td data-l="Question"><a href="#/q/${q.id}">${esc(q.title)}</a></td>
+        <td data-l="Topic" class="muted">${esc(META.topics[q.topic].label)}</td>
+        <td data-l="Type" class="muted">${esc(META.types[q.type])}</td>
+        <td data-l="Last" class="num">${q.lastScore == null ? '<span class="faint">new</span>' : `<span class="score ${scoreClass(q.lastScore)}">${pct(q.lastScore)}</span>`}</td>
+        <td data-l="Next review" class="num">${q.isDue ? '<span class="due-tag">Due now</span>' : q.dueAt ? `<span class="muted">${new Date(q.dueAt.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>` : ''}</td>
+      </tr>`;
+      }).join('')}</tbody></table></div>
+      <div class="actions danger-zone"><button class="btn ghost" id="reset">Reset all progress</button></div>`;
     $app.querySelectorAll('[data-topic]').forEach((b) => b.addEventListener('click', () => { topic = b.dataset.topic; draw(); }));
     $app.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { type = b.dataset.type; draw(); }));
     $app.querySelector('#reset').addEventListener('click', async (e) => {
       if (e.currentTarget.dataset.armed) { await api('/reset', { method: 'POST' }); toast('Progress reset'); renderLibrary(); return; }
       e.currentTarget.dataset.armed = '1';
-      e.currentTarget.textContent = 'Click again to permanently delete all attempts & schedules';
+      e.currentTarget.classList.add('armed');
+      e.currentTarget.textContent = 'Click again to delete every attempt and schedule';
     });
   };
   draw();
