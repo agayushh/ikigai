@@ -2,6 +2,7 @@ import react from './react.js';
 import jsTs from './js-ts.js';
 import backend from './backend.js';
 import fundamentals, { SQL_SEED } from './fundamentals.js';
+import * as bank from './bank/index.js';
 
 export { SQL_SEED };
 
@@ -30,7 +31,7 @@ export const TYPE_LABELS = {
   diff: 'Review the diff',
 };
 
-export const QUESTIONS = [...react, ...jsTs, ...backend, ...fundamentals];
+export const QUESTIONS = [...react, ...jsTs, ...backend, ...fundamentals, ...Object.values(bank).flat()];
 export const BY_ID = new Map(QUESTIONS.map((q) => [q.id, q]));
 
 if (BY_ID.size !== QUESTIONS.length) throw new Error('Duplicate question ids in content');

@@ -13,7 +13,7 @@ INSERT INTO orders VALUES
   (7,1, 40,'pending','2026-02-12');
 `;
 
-const SCHEMA_NOTE = 'Schema: `users(id, name, email)` and `orders(id, user_id, amount, status, created_at)`. status ∈ paid | pending | refunded.';
+export const SCHEMA_NOTE = 'Schema: `users(id, name, email)` and `orders(id, user_id, amount, status, created_at)`. status ∈ paid | pending | refunded.';
 
 export default [
   // ───────────────────────── Databases ─────────────────────────
