@@ -349,3 +349,6 @@ table.lib .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .confidence button:disabled { cursor: default; }
 .conf-note { color: var(--muted); font-size: 14px; margin: 14px 0 0; }
 .said { margin: 6px 0 0; padding: 10px 14px; border-left: 3px solid var(--line-strong); background: var(--plane); white-space: pre-wrap; max-width: 46em; }
+.takeaway.required { border: 1.5px solid var(--yellow); padding: 14px 16px; }
+.takeaway.required h3 { color: var(--ink) !important; }
+.takeaway .hint { margin: 8px 0 0; }
