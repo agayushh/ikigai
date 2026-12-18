@@ -129,10 +129,15 @@ app.get('/api/stats', (_req, res) => {
     .sort((a, b) => a.score - b.score)
     .slice(0, 6);
 
-  // Confidently wrong on the latest try: the ones you would have shipped.
-  const misconceptions = [...latest.entries()]
-    .filter(([, r]) => calibration(r.score, r.confidence) === 'misconception')
-    .map(([id, r]) => ({ id, title: BY_ID.get(id)?.title, topic: BY_ID.get(id)?.topic, score: r.score }))
+  // Confidently wrong and not yet put right: the ones you would have shipped. A miss stays
+  // listed until a correct answer that was not a guess, however many tries come in between.
+  const misconceptions = db.prepare(`
+    SELECT a.question_id AS id, MAX(a.id) AS last_id FROM attempts a
+    WHERE json_extract(a.answer, '$.confidence') = 'sure' AND a.score < 1
+      AND a.id > COALESCE((SELECT MAX(b.id) FROM attempts b WHERE b.question_id = a.question_id AND b.score >= 1
+                           AND COALESCE(json_extract(b.answer, '$.confidence'), '') <> 'guess'), 0)
+    GROUP BY a.question_id ORDER BY last_id DESC`).all()
+    .map(({ id }) => ({ id, title: BY_ID.get(id)?.title, topic: BY_ID.get(id)?.topic, score: latest.get(id)?.score ?? 0 }))
     .filter((w) => w.title)
     .slice(0, 6);
 
