@@ -10,6 +10,24 @@ npm start            # → http://localhost:4747
 npm run check        # verifies every reference solution passes its tests
 ```
 
+## How it keeps you honest
+The point is to learn the fundamentals, not to look them up. The app is built so the only way to score is to know it:
+
+- **Recall before recognition.** Choice and diff rounds hide the options until you have written your own answer.
+  "No idea" is allowed, but it counts as a guess.
+- **Confidence counts.** Before submitting you say *Sure*, *Think so* or *Guessing*. A right guess is held at 40% and
+  comes back tomorrow; a hesitant right answer grows slowly. Mastery, weak spots and session scores all use what the
+  schedule holds, not the raw score.
+- **Confidently wrong is surfaced.** Misses you were sure about are listed on the dashboard until you get them right,
+  next to how often you are right when you say "sure".
+- **No pasting into answers.** Text pasted or dropped in from outside the page is refused; copying within the page works.
+- **Fix it yourself first.** When code fails, the retry editor opens and the reference solution stays collapsed.
+  Explanations need at least 15 words before the rubric appears.
+- **Teach it back.** After a miss or a lucky guess you write the rule in your own words before moving on (and before
+  asking Claude). Next time you see it, your last takeaway is shown beside the new one.
+- **Claude is a coach, not a crutch.** It only reviews after you have answered and written your takeaway, and it points
+  at the gap instead of rewriting your solution.
+
 ## Round types
 
 | Type | What you do | How it's graded |
@@ -22,7 +40,7 @@ npm run check        # verifies every reference solution passes its tests
 | Explain why | Write the explanation from memory | Self-grade against a rubric, or ask Claude |
 
 Every round reveals **Why** and **Better way / what pros do**. Questions are scheduled with **SM-2 spaced repetition**:
-misses come back tomorrow, solid answers come back after 3, 7, 18… days.
+misses and guesses come back tomorrow, solid answers come back after 3, 7, 18… days.
 
 ## Modes
 - **Daily drill** (12): due reviews → new material → weak spots, interleaved across topics
@@ -30,7 +48,7 @@ misses come back tomorrow, solid answers come back after 3, 7, 18… days.
 - **Weak spots**, **Topic focus**, and the **Library** to practice any single question
 
 ## Claude review (optional)
-"Ask Claude to review my answer" sends your code or explanation, the reference, and the test results to
+"Ask Claude to review my answer" sends your code or explanation, your takeaway, the reference, and the test results to
 `claude-opus-5-5` (structured output) for specific gaps, a better approach, and one rule of thumb to remember.
 Setup: `ant auth login` (or set `ANTHROPIC_API_KEY`), then restart. Override the model with `CLAUDE_MODEL`.
 Everything else works offline.
