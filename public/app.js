@@ -94,6 +94,29 @@ function editorize(ta, onSubmit) {
   });
 }
 
+// Answers come from memory. Text pasted or dropped in from outside the page is refused;
+// copying within the page (your own code, the starter) still works.
+const pageClips = [];
+function rememberClip(e) {
+  const t = e.target;
+  const text = (t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement)
+    ? t.value.slice(t.selectionStart ?? 0, t.selectionEnd ?? 0) : String(getSelection());
+  if (text.trim()) { pageClips.push(text.trim()); if (pageClips.length > 20) pageClips.shift(); }
+}
+document.addEventListener('copy', rememberClip);
+document.addEventListener('cut', rememberClip);
+const NO_PASTE = 'Pasting is off in answers. Type it from memory: that is the rep.';
+function fromMemory(el) {
+  el.addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (!text.trim() || pageClips.includes(text.trim())) return;
+    e.preventDefault();
+    toast(NO_PASTE);
+  });
+  el.addEventListener('drop', (e) => { e.preventDefault(); toast(NO_PASTE); });
+  return el;
+}
+
 // ───────────────────────── router ─────────────────────────
 const routes = [
   [/^#?\/?$/, renderHome],
@@ -357,7 +380,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
       <label class="muted small" for="out">Your answer</label>
       <input class="text" id="out" autocomplete="off" spellcheck="false" style="font-family:var(--mono);margin-top:6px" placeholder="e.g. A B C" />
       <div class="actions"><button class="btn primary" id="go">Submit</button><span class="hint">Spacing and punctuation are ignored.</span></div>`;
-    const input = $answer.querySelector('#out');
+    const input = fromMemory($answer.querySelector('#out'));
     const go = () => input.value.trim() && submit({ text: input.value }, input.value);
     $answer.querySelector('#go').addEventListener('click', go);
     input.addEventListener('keydown', (e) => e.key === 'Enter' && go());
@@ -371,7 +394,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
       <textarea class="editor" id="ed" spellcheck="false" style="margin-top:6px">${esc(q.starter ?? '')}</textarea>
       ${q.testLabels ? `<details style="margin-top:8px"><summary class="small">What the tests check</summary><ul class="small muted">${q.testLabels.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>` : ''}
       <div class="actions"><button class="btn primary" id="go">Run tests & submit</button><span class="hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd>. The first run counts; after that, practice freely.</span></div>`;
-    const ta = $answer.querySelector('#ed');
+    const ta = fromMemory($answer.querySelector('#ed'));
     const go = () => submit({ code: ta.value }, ta.value);
     editorize(ta, go);
     $answer.querySelector('#go').addEventListener('click', go);
@@ -385,7 +408,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
       <textarea class="text" id="ex" style="margin-top:6px" placeholder="Write your explanation…"></textarea>
       <div class="actions"><button class="btn primary" id="go">Check against rubric</button><span class="hint">Then tick what you actually covered.</span></div>
       <div id="rubric"></div>`;
-    const ta = $answer.querySelector('#ex');
+    const ta = fromMemory($answer.querySelector('#ex'));
     ta.focus();
     $answer.querySelector('#go').addEventListener('click', async () => {
       if (!ta.value.trim()) { toast('Write something first. Even a rough attempt helps recall.'); return; }
@@ -478,6 +501,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
 
     const ed2 = $result.querySelector('#ed2');
     if (ed2) {
+      fromMemory(ed2);
       const rerun = async () => {
         const o = $result.querySelector('#rerun-out');
         o.innerHTML = '<p class="muted small">Running…</p>';
