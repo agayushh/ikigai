@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-18
 
 Rounds are now built so you can only score by knowing it, not by recognising, guessing or pasting.
 
