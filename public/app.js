@@ -645,9 +645,20 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
       $result.querySelector('#rerun').addEventListener('click', rerun);
     }
 
+    let leaving = false; // one Next per round, even if saving the note is slow
     const goNext = async () => {
+      if (leaving) return;
       if (!gateOpen()) { toast(`Write your takeaway first (at least ${MIN_TAKEAWAY} characters).`); noteEl.focus(); return; }
-      await saveNote().catch(() => {});
+      leaving = true;
+      nextBtn.disabled = true;
+      try {
+        await saveNote();
+      } catch (err) {
+        leaving = false;
+        nextBtn.disabled = false;
+        toast(`Could not save your takeaway: ${err.message}`);
+        return;
+      }
       onNext();
     };
     nextBtn.addEventListener('click', goNext);
