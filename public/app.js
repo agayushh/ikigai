@@ -444,7 +444,8 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     const onKey = (e) => {
       if (answered || !optionsShown || e.target.closest('textarea, input') || e.ctrlKey || e.metaKey || e.altKey) return;
       if (/^[1-9]$/.test(e.key) && Number(e.key) <= q.choices.length) select(order[Number(e.key) - 1]);
-      else if (e.key === 'Enter') go();
+      // Enter on a focused button activates that button (a choice or a confidence level), not submit.
+      else if (e.key === 'Enter' && !e.target.closest('button')) go();
       else pickConfidence(e.key);
     };
     document.addEventListener('keydown', onKey);
