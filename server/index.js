@@ -63,9 +63,25 @@ function buildSession(mode, topic, size) {
   return picked;
 }
 
+/**
+ * How strongly an answer counts toward the schedule. A right answer you guessed
+ * is not knowledge yet, so it comes back tomorrow; a hesitant one grows slowly.
+ */
+const CONFIDENCE = ['sure', 'unsure', 'guess'];
+function recallStrength(score, confidence) {
+  if (confidence === 'guess') return Math.min(score, 0.4);
+  if (confidence === 'unsure') return Math.min(score, 0.7);
+  return score;
+}
+function calibration(score, confidence) {
+  if (confidence === 'sure' && score < 1) return 'misconception';
+  if (confidence === 'guess' && score >= 1) return 'lucky';
+  return null;
+}
+
 const latestByQuestion = () => new Map(
   db.prepare(`
-    SELECT question_id, score, created_at FROM attempts a
+    SELECT question_id, score, created_at, json_extract(answer, '$.confidence') AS confidence FROM attempts a
     WHERE id = (SELECT MAX(id) FROM attempts b WHERE b.question_id = a.question_id)
   `).all().map((r) => [r.question_id, r]),
 );
@@ -84,7 +100,8 @@ app.get('/api/stats', (_req, res) => {
   const topics = Object.entries(TOPICS).map(([key, t]) => {
     const qs = QUESTIONS.filter((q) => q.topic === key);
     const seen = qs.filter((q) => latest.has(q.id));
-    const mastery = qs.reduce((s, q) => s + (latest.get(q.id)?.score ?? 0), 0) / qs.length;
+    // What the schedule holds, so a lucky guess or a hesitant answer counts for less.
+    const mastery = qs.reduce((s, q) => s + (states.get(q.id)?.last_score ?? 0), 0) / qs.length;
     return {
       key, label: t.label, group: t.group, total: qs.length, seen: seen.length,
       mastery: Math.round(mastery * 100),
@@ -143,10 +160,15 @@ app.post('/api/sessions', (req, res) => {
 app.get('/api/sessions/:id', (req, res) => {
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Session not found' });
-  const attempts = db.prepare(`SELECT question_id, score, time_ms FROM attempts WHERE session_id = ? ORDER BY id`).all(s.id);
+  const attempts = db.prepare(`SELECT question_id, score, time_ms, json_extract(answer, '$.confidence') AS confidence
+                                FROM attempts WHERE session_id = ? ORDER BY id`).all(s.id);
   const items = attempts.map((a) => {
     const q = BY_ID.get(a.question_id);
-    return { id: a.question_id, title: q?.title, topic: q?.topic, type: q?.type, score: a.score, timeMs: a.time_ms };
+    return {
+      id: a.question_id, title: q?.title, topic: q?.topic, type: q?.type, score: a.score, timeMs: a.time_ms,
+      held: recallStrength(a.score, a.confidence),
+      calibration: calibration(a.score, a.confidence),
+    };
   });
   res.json({ ...s, question_ids: JSON.parse(s.question_ids), items });
 });
@@ -164,6 +186,7 @@ app.get('/api/questions', (_req, res) => {
     id: q.id, title: q.title, topic: q.topic, type: q.type, difficulty: q.difficulty,
     attempts: counts.get(q.id) ?? 0,
     lastScore: latest.get(q.id)?.score ?? null,
+    held: states.get(q.id)?.last_score ?? null,
     dueAt: states.get(q.id)?.due_at ?? null,
     isDue: Boolean(states.get(q.id)?.is_due),
     intervalDays: states.get(q.id)?.interval_days ?? null,
@@ -188,11 +211,14 @@ app.post('/api/questions/:id/attempts', async (req, res, next) => {
 
     const sessionId = req.body?.sessionId ?? null;
     const timeMs = Number.isFinite(req.body?.timeMs) ? Math.round(req.body.timeMs) : null;
+    const answer = { ...(req.body?.answer ?? {}) };
+    if (!CONFIDENCE.includes(answer.confidence)) delete answer.confidence;
 
     db.prepare('INSERT INTO attempts (session_id, question_id, answer, score, time_ms) VALUES (?, ?, ?, ?, ?)')
-      .run(sessionId, q.id, JSON.stringify(req.body?.answer ?? {}), result.score, timeMs);
-    const sr = updateReview(q.id, result.score);
-    res.json({ ...result, nextReviewDays: sr.interval });
+      .run(sessionId, q.id, JSON.stringify(answer), result.score, timeMs);
+    const strength = recallStrength(result.score, answer.confidence);
+    const sr = updateReview(q.id, strength);
+    res.json({ ...result, strength, calibration: calibration(result.score, answer.confidence), nextReviewDays: sr.interval });
   } catch (err) {
     next(err);
   }
