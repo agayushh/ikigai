@@ -352,3 +352,11 @@ table.lib .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .takeaway.required { border: 1.5px solid var(--yellow); padding: 14px 16px; }
 .takeaway.required h3 { color: var(--ink) !important; }
 .takeaway .hint { margin: 8px 0 0; }
+.cal { margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
+.cal p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.cal b { color: var(--ink); font-size: 20px; }
+.misconceptions h2 { margin-bottom: 4px; }
+.misconceptions .lede { font-size: 15px; margin-bottom: 14px; }
+.misconceptions .wlist { border-top-color: var(--bad); }
+.flag { font-size: 12px; font-weight: 600; color: var(--warn); border: 1px solid currentColor; padding: 1px 6px; margin-left: 6px; white-space: nowrap; }
+.flag.bad { color: var(--bad); }

@@ -181,7 +181,7 @@ const CELL_STATES = {
 function cellState(q) {
   if (q.lastScore == null) return 'unseen';
   if (q.isDue) return 'due';
-  if (q.lastScore < 0.8) return 'weak';
+  if ((q.held ?? q.lastScore) < 0.8) return 'weak'; // a lucky guess is held as weak
   if ((q.intervalDays ?? 0) >= 7) return 'mastered';
   return 'learning';
 }
@@ -204,7 +204,7 @@ async function renderHome() {
     : s.dueNow ? `${s.dueNow} card${s.dueNow > 1 ? 's' : ''} due today.`
     : 'All caught up for today.';
   const lede = fresh
-    ? `${s.total} rounds across your stack. Predict output, write code that runs against tests, query a live database, review real diffs and explain the why. Misses come back until they stick.`
+    ? `${s.total} rounds across your stack, answered from memory: no options until you have committed to an answer, no pasting, and a guess never counts as knowing. Misses come back until they stick.`
     : s.dueNow ? 'Reviews first, while they are on the edge of forgetting. That is when recall builds the most strength.'
     : 'Nothing is due. A short drill of new material keeps the streak and the map moving.';
 
@@ -260,12 +260,26 @@ async function renderHome() {
           <span class="go-desc">${counts.weak + counts.due ? 'Only what you scored under 80% on.' : 'Unlocks once you miss something.'}</span>
           <span class="go-meta">10 rounds</span>
         </button>
+        ${s.calibration.sureAnswers ? `
+        <div class="cal">
+          <h3>When you say "sure"</h3>
+          <p><b>${s.calibration.sureRight}%</b> right, over ${s.calibration.sureAnswers} answer${s.calibration.sureAnswers === 1 ? '' : 's'}.${s.calibration.lucky ? ` ${s.calibration.lucky} lucky guess${s.calibration.lucky === 1 ? '' : 'es'} did not count.` : ''}</p>
+        </div>` : ''}
         <div class="days">
           <h3>Last 14 days</h3>
           <div class="day-cells">${days.map((d) => `<i class="day ${d.today ? 'today' : ''}" style="--a:${d.n ? 0.25 + 0.75 * (d.n / maxDay) : 0}" title="${esc(d.label)}: ${d.n} answer${d.n === 1 ? '' : 's'}"></i>`).join('')}</div>
         </div>
       </aside>
     </section>
+
+    ${s.misconceptions.length ? `
+    <section class="weakest misconceptions">
+      <h2>Confidently wrong</h2>
+      <p class="lede">You were sure and you were wrong. These are the ones you would have shipped, so fix them first.</p>
+      <ol class="wlist">${s.misconceptions.map((w) => `
+        <li><a href="#/q/${w.id}"><span class="wscore">${pct(w.score)}</span><span class="wtitle">${esc(w.title)}</span><span class="wtopic">${esc(META.topics[w.topic].label)}</span></a></li>`).join('')}
+      </ol>
+    </section>` : ''}
 
     ${s.weakest.length ? `
     <section class="weakest">
@@ -656,12 +670,20 @@ async function renderSummary(id) {
   const s = await api(`/sessions/${id}`);
   sessionStorage.removeItem(`session:${id}`);
   const n = s.items.length;
-  const avg = n ? s.items.reduce((a, b) => a + b.score, 0) / n : 0;
+  // Scored on what the schedule keeps: a guess that landed is not counted as known.
+  const held = (it) => it.held ?? it.score;
+  const avg = n ? s.items.reduce((a, b) => a + held(b), 0) / n : 0;
   const byTopic = {};
-  for (const it of s.items) (byTopic[it.topic] ??= []).push(it.score);
+  for (const it of s.items) (byTopic[it.topic] ??= []).push(held(it));
   const topicRows = Object.entries(byTopic).map(([t, xs]) => ({ t, avg: xs.reduce((a, b) => a + b, 0) / xs.length, n: xs.length })).sort((a, b) => a.avg - b.avg);
   const mins = Math.max(1, Math.round(s.items.reduce((a, b) => a + (b.timeMs ?? 0), 0) / 60000));
-  const right = s.items.filter((it) => it.score >= 0.999).length;
+  const right = s.items.filter((it) => it.score >= 0.999 && it.calibration !== 'lucky').length;
+  const lucky = s.items.filter((it) => it.calibration === 'lucky').length;
+  const misses = s.items.filter((it) => it.calibration === 'misconception').length;
+  const honesty = [
+    lucky ? `${lucky} right answer${lucky === 1 ? ' was a guess' : 's were guesses'}, so ${lucky === 1 ? 'it does' : 'they do'} not count yet.` : '',
+    misses ? `${misses} confident miss${misses === 1 ? '' : 'es'}: fix ${misses === 1 ? 'that' : 'those'} first.` : '',
+  ].filter(Boolean).join(' ');
   const verdict = !n ? 'No rounds answered.' : avg >= 0.85 ? 'Solid session.' : avg >= 0.6 ? 'Good work, a few gaps to close.' : 'Plenty to rebuild. That is the point.';
 
   $app.innerHTML = `
@@ -669,15 +691,15 @@ async function renderSummary(id) {
       <div>
         <p class="kicker">Session complete</p>
         <h1>${esc(verdict)}</h1>
-        <p class="lede">${n} of ${s.question_ids.length} rounds answered, ${right} fully right, in about ${mins} min. Everything you missed is scheduled for tomorrow.</p>
+        <p class="lede">${n} of ${s.question_ids.length} rounds answered, ${right} known cold, in about ${mins} min. ${esc(honesty)} Everything you missed is scheduled for tomorrow.</p>
       </div>
       <div class="big-score ${scoreClass(avg)}">${n ? Math.round(avg * 100) : '–'}<small>%</small></div>
     </section>
-    <div class="round-strip">${s.items.map((it) => `<a class="cell r-${scoreClass(it.score)}" href="#/q/${it.id}" title="${esc(it.title)} · ${pct(it.score)}"></a>`).join('')}</div>
+    <div class="round-strip">${s.items.map((it) => `<a class="cell r-${it.calibration === 'lucky' ? 'mid' : scoreClass(it.score)}" href="#/q/${it.id}" title="${esc(it.title)} · ${pct(it.score)}"></a>`).join('')}</div>
     <section class="summary-body">
       <div>
         <h2>Rounds</h2>
-        <ol class="wlist">${s.items.map((it) => `<li><a href="#/q/${it.id}"><span class="wscore ${scoreClass(it.score)}">${pct(it.score)}</span><span class="wtitle">${esc(it.title)}</span><span class="wtopic">${esc(META.topics[it.topic]?.label ?? '')}</span></a></li>`).join('') || '<li class="muted">No answers</li>'}</ol>
+        <ol class="wlist">${s.items.map((it) => `<li><a href="#/q/${it.id}"><span class="wscore ${it.calibration === 'lucky' ? 'mid' : scoreClass(it.score)}">${pct(it.score)}</span><span class="wtitle">${esc(it.title)}${it.calibration === 'lucky' ? ' <span class="flag">guess</span>' : it.calibration === 'misconception' ? ' <span class="flag bad">sure, but wrong</span>' : ''}</span><span class="wtopic">${esc(META.topics[it.topic]?.label ?? '')}</span></a></li>`).join('') || '<li class="muted">No answers</li>'}</ol>
       </div>
       <div>
         <h2>By topic, weakest first</h2>
