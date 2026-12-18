@@ -120,10 +120,10 @@ function fromMemory(el) {
 // Saying how sure you are before you see the answer: a lucky guess is not knowledge,
 // and being confidently wrong is the most useful thing to find out.
 const CONFIDENCE = [['sure', 'Sure', 's'], ['unsure', 'Think so', 't'], ['guess', 'Guessing', 'g']];
-const confidenceHtml = () => `
+const confidenceHtml = ({ keys = true } = {}) => `
   <div class="confidence" role="radiogroup" aria-label="How sure are you?">
     <span class="conf-q">How sure are you?</span>
-    ${CONFIDENCE.map(([v, label, key]) => `<button type="button" role="radio" aria-checked="false" data-conf="${v}"><kbd>${key.toUpperCase()}</kbd>${label}</button>`).join('')}
+    ${CONFIDENCE.map(([v, label, key]) => `<button type="button" role="radio" aria-checked="false" data-conf="${v}">${keys ? `<kbd>${key.toUpperCase()}</kbd>` : ''}${label}</button>`).join('')}
   </div>`;
 function bindConfidence(root, onPick) {
   const pick = (v) => {
@@ -457,7 +457,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     $answer.innerHTML = `
       <label class="muted small" for="out">Your answer</label>
       <input class="text" id="out" autocomplete="off" spellcheck="false" style="font-family:var(--mono);margin-top:6px" placeholder="e.g. A B C" />
-      ${confidenceHtml()}
+      ${confidenceHtml({ keys: false })}
       <div class="actions"><button class="btn primary" id="go">Submit</button><span class="hint">Spacing and punctuation are ignored.</span></div>`;
     const input = fromMemory($answer.querySelector('#out'));
     bindConfidence($answer, (v) => { confidence = v; });
