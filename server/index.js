@@ -121,12 +121,26 @@ app.get('/api/stats', (_req, res) => {
   if (!daySet.has(iso(cursor))) cursor.setDate(cursor.getDate() - 1);
   while (daySet.has(iso(cursor))) { streak++; cursor.setDate(cursor.getDate() - 1); }
 
-  const weakest = [...latest.entries()]
-    .filter(([, r]) => r.score < 0.8)
-    .map(([id, r]) => ({ id, title: BY_ID.get(id)?.title, topic: BY_ID.get(id)?.topic, score: r.score }))
+  // Weakest by what the schedule holds, so a lucky guess still shows up here.
+  const weakest = [...states.values()]
+    .filter((r) => (r.last_score ?? 0) < 0.8)
+    .map((r) => ({ id: r.question_id, title: BY_ID.get(r.question_id)?.title, topic: BY_ID.get(r.question_id)?.topic, score: r.last_score ?? 0 }))
     .filter((w) => w.title)
     .sort((a, b) => a.score - b.score)
     .slice(0, 6);
+
+  // Confidently wrong on the latest try: the ones you would have shipped.
+  const misconceptions = [...latest.entries()]
+    .filter(([, r]) => calibration(r.score, r.confidence) === 'misconception')
+    .map(([id, r]) => ({ id, title: BY_ID.get(id)?.title, topic: BY_ID.get(id)?.topic, score: r.score }))
+    .filter((w) => w.title)
+    .slice(0, 6);
+
+  // When you say you're sure, how often are you right?
+  const cal = db.prepare(`SELECT COUNT(*) AS n, AVG(score >= 1) AS right FROM attempts
+                          WHERE json_extract(answer, '$.confidence') = 'sure'`).get();
+  const lucky = db.prepare(`SELECT COUNT(*) AS n FROM attempts
+                            WHERE json_extract(answer, '$.confidence') = 'guess' AND score >= 1`).get().n;
 
   res.json({
     attempts: totals.n,
@@ -139,6 +153,8 @@ app.get('/api/stats', (_req, res) => {
     days: days.reverse().slice(-14),
     topics,
     weakest,
+    misconceptions,
+    calibration: { sureAnswers: cal.n, sureRight: cal.right == null ? null : Math.round(cal.right * 100), lucky },
   });
 });
 
