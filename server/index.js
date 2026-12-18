@@ -246,7 +246,8 @@ app.post('/api/questions/:id/review', async (req, res) => {
   const answer = String(req.body?.answer ?? '').slice(0, 20000);
   if (!answer.trim()) return res.status(400).json({ error: 'Write an answer first.' });
   try {
-    res.json(await review({ question: q, answer, gradeResult: req.body?.gradeResult }));
+    const takeaway = String(req.body?.takeaway ?? '').slice(0, 2000).trim() || undefined;
+    res.json(await review({ question: q, answer, gradeResult: req.body?.gradeResult, takeaway }));
   } catch (err) {
     console.error('[review]', err);
     res.status(502).json({ error: describeError(err) });

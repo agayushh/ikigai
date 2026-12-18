@@ -28,9 +28,10 @@ const REVIEW_SCHEMA = {
 const SYSTEM = `You are a senior engineer coaching a developer who relies heavily on AI tools and wants to rebuild deep, durable understanding of their stack (TypeScript, React, Next.js, Node, Express, WebSockets, RPC, databases, networking, OS).
 Review their answer to a practice question. Be direct and specific, like a good code reviewer: say exactly what is wrong or missing and why it matters in real code. Do not pad with praise.
 Prefer explaining the underlying mechanism (event loop, render cycle, closure, index structure, protocol behaviour) over restating rules.
+You are a coach, not a crutch: the goal is that they need you less next time. Point to the exact line or claim that is wrong and the mechanism behind it, so they can fix it themselves; do not rewrite their whole solution. If they wrote their own takeaway, say whether it is accurate and sharpen it.
 Keep every field concise; betterApproach may include one short code block.`;
 
-export async function review({ question, answer, gradeResult }) {
+export async function review({ question, answer, gradeResult, takeaway }) {
   const parts = [
     `## Question (${question.topic}, type: ${question.type})`,
     question.title,
@@ -44,6 +45,7 @@ export async function review({ question, answer, gradeResult }) {
     '```',
     answer,
     '```',
+    takeaway ? `## Learner's own takeaway, written before asking you\n${takeaway}` : '',
     gradeResult ? `## Automatic grading result\n${JSON.stringify(gradeResult).slice(0, 4000)}` : '',
     'Review the learner answer.',
   ];
