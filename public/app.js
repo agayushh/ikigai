@@ -480,7 +480,8 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     const ta = fromMemory($answer.querySelector('#ex'));
     ta.focus();
     $answer.querySelector('#go').addEventListener('click', async () => {
-      if (!ta.value.trim()) { toast('Write something first. Even a rough attempt helps recall.'); return; }
+      const words = ta.value.trim().split(/\s+/).filter(Boolean).length;
+      if (words < 15) { toast(`Keep going: ${words} of at least 15 words. Explaining it fully is the exercise.`); return; }
       ta.readOnly = true;
       $answer.querySelector('#go').remove();
       // Fetch rubric only now, so you can't see it while writing.
@@ -510,6 +511,9 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     const sub = lucky ? `A guess is not knowledge yet. ${when}`
       : misconception ? `You were sure, so this is the one worth fixing. It stays on your dashboard until you get it right. ${when}`
       : `Scored ${pct(r.score)}. ${when}`;
+    // A miss (or a lucky guess) only turns into learning once you say the rule in your own words.
+    const teachBack = r.score < 1 || lucky;
+    const isCode = q.type === 'code' || q.type === 'sql';
 
     if (q.type === 'mcq' || q.type === 'diff') {
       $answer.querySelectorAll('.choice').forEach((b) => {
@@ -541,31 +545,63 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
         <div class="result-body">
         ${recall ? `<section><h3>What you said before seeing the options</h3><blockquote class="said">${esc(recall)}</blockquote></section>` : ''}
         ${details}
-        <section><h3>Why</h3>${md(rv.explanation)}</section>
-        ${rv.modelAnswer ? `<section><h3>Model answer</h3>${md(rv.modelAnswer)}</section>` : ''}
-        ${rv.solution ? `<section><details ${r.correct ? '' : 'open'}><summary>Reference solution</summary><pre class="code"><code>${highlight(rv.solution, q.type === 'sql' ? 'sql' : q.lang)}</code></pre></details></section>` : ''}
-        <section class="better"><h3>The better way</h3>${md(rv.better)}</section>
-        ${canAskClaude ? `<section><div class="row"><button class="btn" id="ask">Ask Claude to review my answer</button><span class="hint">Specific gaps in your answer and a better approach.</span></div><div id="claude" style="margin-top:10px"></div></section>` : ''}
-        ${(q.type === 'code' || q.type === 'sql') ? `<section><details><summary>Keep practicing this one (not recorded)</summary>
+        ${isCode ? `<section><details ${r.correct ? '' : 'open'}><summary>${r.correct ? 'Keep practicing this one' : 'Fix it yourself first'} (not recorded)</summary>
+          <p class="hint" style="margin-top:8px">${r.correct ? 'Try a different approach, or the better way below.' : 'Read the failing tests and fix your code before you look at the reference.'}</p>
           <textarea class="editor" id="ed2" spellcheck="false" style="margin-top:8px">${esc(answer.code)}</textarea>
           <div class="actions"><button class="btn" id="rerun">Run tests</button></div><div id="rerun-out"></div></details></section>` : ''}
-        <section><h3>Note to future me</h3><textarea class="text" id="note" style="min-height:60px" placeholder="What tripped you up? This shows next time you see this question."></textarea></section>
-        <div class="actions"><button class="btn primary" id="next">${esc(nextLabel)} →</button><span class="hint"><kbd>Enter</kbd></span></div>
+        <section><h3>Why</h3>${md(rv.explanation)}</section>
+        ${rv.modelAnswer ? `<section><h3>Model answer</h3>${md(rv.modelAnswer)}</section>` : ''}
+        ${rv.solution ? `<section><details><summary>Reveal the reference solution</summary><pre class="code"><code>${highlight(rv.solution, q.type === 'sql' ? 'sql' : q.lang)}</code></pre></details></section>` : ''}
+        <section class="better"><h3>The better way</h3>${md(rv.better)}</section>
+        <section class="takeaway ${teachBack ? 'required' : ''}">
+          <h3>${teachBack ? 'Now say it in your own words' : 'Note to future me'}</h3>
+          <div id="prev-note"></div>
+          <textarea class="text" id="note" style="min-height:70px" placeholder="${teachBack ? 'The rule I will remember is…' : 'What tripped you up? This shows next time you answer this question.'}"></textarea>
+          ${teachBack ? '<p class="hint">Required after a miss: putting it in your own words is what makes it stick. You will see it next time.</p>' : ''}
+        </section>
+        ${canAskClaude ? `<section><div class="row"><button class="btn" id="ask" ${teachBack ? 'disabled' : ''}>Ask Claude to review my answer</button><span class="hint" id="ask-hint">${teachBack ? 'Write your own takeaway first, then compare.' : 'Specific gaps in your answer and a better approach.'}</span></div><div id="claude" style="margin-top:10px"></div></section>` : ''}
+        <div class="actions"><button class="btn primary" id="next" ${teachBack ? 'disabled' : ''}>${esc(nextLabel)} →</button><span class="hint"><kbd>Enter</kbd></span></div>
         </div>
       </div>`;
 
-    // note (prefilled)
-    const noteEl = $result.querySelector('#note');
-    api(`/questions/${q.id}`).then((full) => { noteEl.value = full.note ?? ''; }).catch(() => {});
-    noteEl.addEventListener('change', () => api(`/questions/${q.id}/note`, { method: 'PUT', body: { body: noteEl.value } }).then(() => toast('Note saved')));
+    // Takeaway: optional notes are prefilled; after a miss you write it fresh, next to what you wrote last time.
+    const noteEl = fromMemory($result.querySelector('#note'));
+    const nextBtn = $result.querySelector('#next');
+    const askBtn = $result.querySelector('#ask');
+    let savedNote = null;
+    api(`/questions/${q.id}`).then((full) => {
+      savedNote = full.note ?? '';
+      if (!teachBack) noteEl.value = savedNote;
+      else if (savedNote.trim()) $result.querySelector('#prev-note').innerHTML = `<p class="small muted">Last time you wrote</p><blockquote class="said">${esc(savedNote)}</blockquote>`;
+    }).catch(() => {});
+    const MIN_TAKEAWAY = 20;
+    const gateOpen = () => !teachBack || noteEl.value.trim().length >= MIN_TAKEAWAY;
+    const saveNote = async () => {
+      const body = noteEl.value.trim();
+      if (savedNote === null && !body) return;
+      if (body === (savedNote ?? '').trim() || (teachBack && !body)) return;
+      await api(`/questions/${q.id}/note`, { method: 'PUT', body: { body } });
+      savedNote = body;
+      toast('Note saved');
+    };
+    noteEl.addEventListener('input', () => {
+      if (!teachBack) return;
+      const open = gateOpen();
+      nextBtn.disabled = !open;
+      if (askBtn && !askBtn.dataset.done) askBtn.disabled = !open;
+      const hint = $result.querySelector('#ask-hint');
+      if (hint) hint.textContent = open ? 'Compare your takeaway and answer with a review.' : 'Write your own takeaway first, then compare.';
+    });
+    noteEl.addEventListener('change', () => { saveNote().catch(() => {}); });
 
-    $result.querySelector('#ask')?.addEventListener('click', async (e) => {
+    askBtn?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const out = $result.querySelector('#claude');
       btn.disabled = true;
+      btn.dataset.done = '1';
       out.innerHTML = '<p class="muted small">Claude is reading your answer…</p>';
       try {
-        const rv2 = await api(`/questions/${q.id}/review`, { method: 'POST', body: { answer: lastAnswerText, gradeResult: { score: r.score, details: r.details } } });
+        const rv2 = await api(`/questions/${q.id}/review`, { method: 'POST', body: { answer: lastAnswerText, takeaway: noteEl.value, gradeResult: { score: r.score, details: r.details } } });
         out.innerHTML = `<div class="claude">
           <div class="row"><span class="score-badge">${rv2.score}/100</span><strong>${esc(rv2.verdict)}</strong></div>
           ${rv2.strengths?.length ? `<p class="small muted" style="margin-top:10px">Strengths</p><ul>${rv2.strengths.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
@@ -575,6 +611,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
       } catch (err) {
         out.innerHTML = `<div class="errbox">${esc(err.message)}</div>`;
         btn.disabled = false;
+        delete btn.dataset.done;
       }
     });
 
@@ -593,9 +630,13 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
       $result.querySelector('#rerun').addEventListener('click', rerun);
     }
 
-    const next = $result.querySelector('#next');
-    next.addEventListener('click', onNext);
-    const onKey = (e) => { if (e.key === 'Enter' && !e.target.closest('textarea, input, button, summary')) onNext(); };
+    const goNext = async () => {
+      if (!gateOpen()) { toast(`Write your takeaway first (at least ${MIN_TAKEAWAY} characters).`); noteEl.focus(); return; }
+      await saveNote().catch(() => {});
+      onNext();
+    };
+    nextBtn.addEventListener('click', goNext);
+    const onKey = (e) => { if (e.key === 'Enter' && !e.target.closest('textarea, input, button, summary')) goNext(); };
     setTimeout(() => document.addEventListener('keydown', onKey), 0);
     cleanup = chain(cleanup, () => document.removeEventListener('keydown', onKey));
     $result.scrollIntoView({ behavior: 'smooth', block: 'start' });
