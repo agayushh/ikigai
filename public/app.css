@@ -334,3 +334,18 @@ table.lib .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .stack td { display: flex; justify-content: space-between; gap: 12px; border: 0 !important; padding: 2px 0 !important; width: auto !important; }
   .stack td::before { content: attr(data-l); color: var(--faint); font-size: 13px; font-weight: 500; }
 }
+
+/* ── learning-first rounds: recall, confidence, takeaway ── */
+.recall { margin-top: 20px; }
+.recall textarea { margin-top: 6px; min-height: 64px; }
+.recall textarea[readonly] { background: var(--plane); color: var(--muted); }
+.confidence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.conf-q { font-weight: 600; font-size: 14px; margin-right: 6px; }
+.confidence button { display: inline-flex; align-items: center; gap: 8px; border: 1.5px solid var(--line); background: var(--bg); padding: 8px 14px; min-height: 40px; cursor: pointer; font-weight: 600; }
+.confidence button:hover:not(:disabled) { border-color: var(--line-strong); }
+.confidence button kbd { font: 600 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 3px 5px; }
+.confidence button[aria-checked=true] { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.confidence button[aria-checked=true] kbd { color: var(--bg); border-color: currentColor; }
+.confidence button:disabled { cursor: default; }
+.conf-note { color: var(--muted); font-size: 14px; margin: 14px 0 0; }
+.said { margin: 6px 0 0; padding: 10px 14px; border-left: 3px solid var(--line-strong); background: var(--plane); white-space: pre-wrap; max-width: 46em; }

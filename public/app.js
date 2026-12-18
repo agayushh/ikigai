@@ -117,6 +117,23 @@ function fromMemory(el) {
   return el;
 }
 
+// Saying how sure you are before you see the answer: a lucky guess is not knowledge,
+// and being confidently wrong is the most useful thing to find out.
+const CONFIDENCE = [['sure', 'Sure', 's'], ['unsure', 'Think so', 't'], ['guess', 'Guessing', 'g']];
+const confidenceHtml = () => `
+  <div class="confidence" role="radiogroup" aria-label="How sure are you?">
+    <span class="conf-q">How sure are you?</span>
+    ${CONFIDENCE.map(([v, label, key]) => `<button type="button" role="radio" aria-checked="false" data-conf="${v}"><kbd>${key.toUpperCase()}</kbd>${label}</button>`).join('')}
+  </div>`;
+function bindConfidence(root, onPick) {
+  const pick = (v) => {
+    root.querySelectorAll('[data-conf]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.conf === v)));
+    onPick(v);
+  };
+  root.querySelectorAll('[data-conf]').forEach((b) => b.addEventListener('click', () => pick(b.dataset.conf)));
+  return (key) => { const c = CONFIDENCE.find(([, , k]) => k === key.toLowerCase()); if (c) pick(c[0]); return Boolean(c); };
+}
+
 // ───────────────────────── router ─────────────────────────
 const routes = [
   [/^#?\/?$/, renderHome],
@@ -341,7 +358,7 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
     $result.innerHTML = '<p class="muted" style="margin-top:16px">Grading…</p>';
     try {
       const r = await api(`/questions/${q.id}/attempts`, { method: 'POST', body: { sessionId, answer, timeMs: performance.now() - started } });
-      onGraded(r.score);
+      onGraded(r.strength ?? r.score);
       showResult(r, answer);
     } catch (e) {
       answered = false;
@@ -352,36 +369,88 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
 
   // ── answer UIs by type ──
   if (q.type === 'mcq' || q.type === 'diff') {
+    // Recall before recognition: answer from memory first, then see the options.
     let selected = null;
+    let confidence = null;
+    let pickConfidence = () => false;
+    let optionsShown = false;
     const order = q.choiceOrder ?? q.choices.map((_, i) => i);
-    $answer.innerHTML = `<div class="choices">${order.map((i, pos) =>
-      `<button class="choice" data-i="${i}"><span class="key">${pos + 1}</span><span>${md(q.choices[i]).replace(/^<p>|<\/p>$/g, '')}</span></button>`).join('')}</div>
-      <div class="actions"><button class="btn primary" id="go" disabled>Submit</button><span class="hint"><kbd>1</kbd>–<kbd>${q.choices.length}</kbd> to pick, <kbd>Enter</kbd> to submit</span></div>`;
+    const recallPrompt = q.type === 'diff'
+      ? 'Before the options: what is wrong with this change? Name the line and what breaks.'
+      : 'Before the options: what is your answer, and why? One line is enough.';
+    $answer.innerHTML = `
+      <div class="recall">
+        <label class="muted small" for="recall">${recallPrompt}</label>
+        <textarea class="text" id="recall" rows="2" placeholder="From memory…"></textarea>
+        <div class="actions" id="recall-actions">
+          <button class="btn primary" id="show">Show the options</button>
+          <button class="btn ghost" id="dunno">No idea, show them</button>
+          <span class="hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd>. Saying "no idea" counts as a guess.</span>
+        </div>
+      </div>
+      <div id="opts"></div>`;
+    const ta = fromMemory($answer.querySelector('#recall'));
+    const $opts = $answer.querySelector('#opts');
+    const ready = () => selected != null && confidence != null;
+
+    const showOptions = (unknown) => {
+      const text = ta.value.trim();
+      if (!unknown && text.length < 4) { toast('Commit to an answer first, even a rough one. Or press "No idea".'); ta.focus(); return; }
+      optionsShown = true;
+      ta.readOnly = true;
+      if (unknown) { ta.value = ''; ta.placeholder = 'No idea'; confidence = 'guess'; }
+      $answer.querySelector('#recall-actions').remove();
+      $opts.innerHTML = `<div class="choices">${order.map((i, pos) =>
+        `<button class="choice" data-i="${i}"><span class="key">${pos + 1}</span><span>${md(q.choices[i]).replace(/^<p>|<\/p>$/g, '')}</span></button>`).join('')}</div>
+        ${unknown ? '<p class="conf-note">Counts as a guess, so it comes back tomorrow either way.</p>' : confidenceHtml()}
+        <div class="actions"><button class="btn primary" id="go" disabled>Submit</button><span class="hint"><kbd>1</kbd>–<kbd>${q.choices.length}</kbd> to pick${unknown ? '' : ', <kbd>S</kbd> <kbd>T</kbd> <kbd>G</kbd> for how sure'}, <kbd>Enter</kbd> to submit</span></div>`;
+      $opts.querySelectorAll('.choice').forEach((b) => b.addEventListener('click', () => select(Number(b.dataset.i))));
+      $opts.querySelector('#go').addEventListener('click', go);
+      if (!unknown) pickConfidence = bindConfidence($opts, (v) => { confidence = v; $opts.querySelector('#go').disabled = !ready(); });
+      ta.blur();
+    };
     const select = (i) => {
       if (answered) return;
       selected = i;
-      $answer.querySelectorAll('.choice').forEach((b) => b.classList.toggle('selected', Number(b.dataset.i) === i));
-      $answer.querySelector('#go').disabled = false;
+      $opts.querySelectorAll('.choice').forEach((b) => b.classList.toggle('selected', Number(b.dataset.i) === i));
+      $opts.querySelector('#go').disabled = !ready();
     };
-    $answer.querySelectorAll('.choice').forEach((b) => b.addEventListener('click', () => select(Number(b.dataset.i))));
-    const go = () => selected != null && submit({ choice: selected }, q.choices[selected]);
-    $answer.querySelector('#go').addEventListener('click', go);
+    const go = () => {
+      if (selected == null) return;
+      if (confidence == null) { toast('Say how sure you are first.'); return; }
+      submit({ choice: selected, confidence, recall: ta.value.trim() }, q.choices[selected]);
+    };
+
+    $answer.querySelector('#show').addEventListener('click', () => showOptions(false));
+    $answer.querySelector('#dunno').addEventListener('click', () => showOptions(true));
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (!optionsShown) showOptions(false); }
+    });
+    ta.focus();
     const onKey = (e) => {
-      if (e.target.closest('textarea, input')) return;
-      if (!answered && /^[1-9]$/.test(e.key) && Number(e.key) <= q.choices.length) select(order[Number(e.key) - 1]);
-      else if (!answered && e.key === 'Enter') go();
+      if (answered || !optionsShown || e.target.closest('textarea, input') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[1-9]$/.test(e.key) && Number(e.key) <= q.choices.length) select(order[Number(e.key) - 1]);
+      else if (e.key === 'Enter') go();
+      else pickConfidence(e.key);
     };
     document.addEventListener('keydown', onKey);
     cleanup = chain(cleanup, () => document.removeEventListener('keydown', onKey));
   }
 
   if (q.type === 'output') {
+    let confidence = null;
     $answer.innerHTML = `
       <label class="muted small" for="out">Your answer</label>
       <input class="text" id="out" autocomplete="off" spellcheck="false" style="font-family:var(--mono);margin-top:6px" placeholder="e.g. A B C" />
+      ${confidenceHtml()}
       <div class="actions"><button class="btn primary" id="go">Submit</button><span class="hint">Spacing and punctuation are ignored.</span></div>`;
     const input = fromMemory($answer.querySelector('#out'));
-    const go = () => input.value.trim() && submit({ text: input.value }, input.value);
+    bindConfidence($answer, (v) => { confidence = v; });
+    const go = () => {
+      if (!input.value.trim()) return;
+      if (confidence == null) { toast('Say how sure you are first.'); return; }
+      submit({ text: input.value, confidence }, input.value);
+    };
     $answer.querySelector('#go').addEventListener('click', go);
     input.addEventListener('keydown', (e) => e.key === 'Enter' && go());
     input.focus();
@@ -430,9 +499,17 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
 
   // ── result ──
   function showResult(r, answer) {
-    const cls = scoreClass(r.score);
-    const verdict = r.correct ? (r.score === 1 ? 'Correct' : 'Good') : r.score > 0 ? 'Partially right' : 'Not quite';
+    const lucky = r.calibration === 'lucky';
+    const misconception = r.calibration === 'misconception';
+    const cls = lucky ? 'mid' : scoreClass(r.score);
+    const verdict = lucky ? 'Right, but a guess' : misconception ? 'Confidently wrong'
+      : r.correct ? (r.score === 1 ? 'Correct' : 'Good') : r.score > 0 ? 'Partially right' : 'Not quite';
     const icon = cls === 'good' ? '✓' : cls === 'mid' ? '◐' : '✗';
+    const when = r.nextReviewDays == null ? 'Practice run, your schedule is unchanged.'
+      : `Back for review in ${r.nextReviewDays} day${r.nextReviewDays === 1 ? '' : 's'}.`;
+    const sub = lucky ? `A guess is not knowledge yet. ${when}`
+      : misconception ? `You were sure, so this is the one worth fixing. It stays on your dashboard until you get it right. ${when}`
+      : `Scored ${pct(r.score)}. ${when}`;
 
     if (q.type === 'mcq' || q.type === 'diff') {
       $answer.querySelectorAll('.choice').forEach((b) => {
@@ -455,12 +532,14 @@ function mountQuestion(slot, q, { sessionId, onGraded = () => {}, onNext, nextLa
 
     const rv = r.reveal;
     const canAskClaude = ['code', 'sql', 'explain', 'output'].includes(q.type);
+    const recall = answer.recall ?? '';
 
     $result.innerHTML = `
       <div class="result ${cls}">
         <header class="verdict"><span class="vicon" aria-hidden="true">${icon}</span>
-          <div class="vtext"><strong>${verdict}</strong><span>Scored ${pct(r.score)}. Back for review in ${r.nextReviewDays} day${r.nextReviewDays === 1 ? '' : 's'}.</span></div></header>
+          <div class="vtext"><strong>${verdict}</strong><span>${esc(sub)}</span></div></header>
         <div class="result-body">
+        ${recall ? `<section><h3>What you said before seeing the options</h3><blockquote class="said">${esc(recall)}</blockquote></section>` : ''}
         ${details}
         <section><h3>Why</h3>${md(rv.explanation)}</section>
         ${rv.modelAnswer ? `<section><h3>Model answer</h3>${md(rv.modelAnswer)}</section>` : ''}
